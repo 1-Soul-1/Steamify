@@ -2,9 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 
 type Message = { type?: "chat" | "system"; username?: string; text: string; time: string; };
 
-export const Chat = ({ token, room }: { token: string, room: string }) => {
+export const Chat = ({ token, room, onCountUpdate }: { token: string, room: string, onCountUpdate: (count: number) => void }) => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+  const [viewers, setViewers] = useState(0);
   const ws = useRef<WebSocket | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -15,7 +16,10 @@ export const Chat = ({ token, room }: { token: string, room: string }) => {
     ws.current.onmessage = (event) => {
       try {
         const msg = JSON.parse(event.data);
-        if (msg && msg.text) {
+        if (msg.type === "count") {
+          setViewers(msg.count);
+          onCountUpdate(msg.count); // Сообщаем App.tsx
+        } else if (msg && msg.text) {
           setMessages((prev) => [...prev, msg]);
         }
       } catch (e) {
@@ -39,7 +43,13 @@ export const Chat = ({ token, room }: { token: string, room: string }) => {
 
   return (
     <div className="chat-box">
-      <h2 style={{ marginBottom: '10px' }}>Чат ({room})</h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+        <h2 style={{ margin: 0, fontSize: '20px' }}>Чат ({room})</h2>
+        <span style={{ fontSize: '14px', color: 'var(--accent)', fontWeight: 'bold' }}>
+          👁 {viewers}
+        </span>
+      </div>
+      
       <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '15px', paddingRight: '5px' }}>
         {messages.map((msg, i) => {
           if (msg.type === "system") {
