@@ -177,7 +177,7 @@ func startFFmpeg(room string) {
 		"-c:a", "aac", "-f", "hls", "-hls_time", "2", "-hls_list_size", "5", "-hls_flags", "delete_segments",
 		filepath.Join(roomDir, "stream.m3u8"),
 	}
-	cmd := exec.Command("ffmpeg", args...)
+	cmd := exec.Command("C:\\ffmpeg\\bin\\ffmpeg.exe", args...)
 	if err := cmd.Start(); err != nil { return }
 	ffmpegCmds[room] = cmd
 	go func() { cmd.Wait(); ffmpegMu.Lock(); delete(ffmpegCmds, room); ffmpegMu.Unlock() }()
@@ -219,25 +219,22 @@ func handleScreenIngest(w http.ResponseWriter, r *http.Request) {
 	roomDir := filepath.Join(hlsDir, room)
 	os.MkdirAll(roomDir, os.ModePerm)
 	
-	// Очищаем старые файлы
 	files, _ := filepath.Glob(filepath.Join(roomDir, "*"))
 	for _, f := range files { os.Remove(f) }
 
-	// Запускаем ffmpeg, который читает из pipe (stdin) и пишет в HLS
 	cmd := exec.Command("ffmpeg",
-		"-i", "pipe:0", // Читаем из стандартного ввода
+		"-i", "pipe:0",
 		"-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
 		"-c:a", "aac", "-f", "hls", "-hls_time", "2", "-hls_list_size", "5", "-hls_flags", "delete_segments",
 		filepath.Join(roomDir, "stream.m3u8"),
 	)
 	
 	stdin, err := cmd.StdinPipe()
-	if err != nil { log.Println(err); return }
-	if err := cmd.Start(); err != nil { log.Println(err); return }
+	if err != nil { log.Println("StdinPipe error:", err); return }
+	if err := cmd.Start(); err != nil { log.Println("FFmpeg start error:", err); return }
 	
 	log.Printf("Трансляция экрана начата для комнаты: %s", room)
 
-	// Когда WebSocket закроется, убиваем ffmpeg
 	defer func() {
 		stdin.Close()
 		cmd.Process.Kill()
@@ -247,16 +244,25 @@ func handleScreenIngest(w http.ResponseWriter, r *http.Request) {
 
 	for {
 		_, message, err := conn.ReadMessage()
-		if err != nil { break } // Клиент отключился
-		if _, err := stdin.Write(message); err != nil { break }
+		if err != nil { 
+            log.Println("WebSocket read error (screen):", err)
+            break 
+        }
+		if _, err := stdin.Write(message); err != nil { 
+            log.Println("FFmpeg stdin write error:", err)
+            break 
+        }
 	}
 }
 
 func handleGetStreams(w http.ResponseWriter, r *http.Request) {
 	ffmpegMu.Lock()
 	defer ffmpegMu.Unlock()
-	var active []string
+	
+	// Инициализируем пустым слайсом, чтобы в JSON уходило [], а не null
+	active := make([]string, 0) 
 	for room := range ffmpegCmds { active = append(active, room) }
+	
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	json.NewEncoder(w).Encode(active)
