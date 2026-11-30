@@ -22,13 +22,14 @@ import (
 
 var jwtSecret []byte
 
-// ===== ЧАТ (КОМНАТЫ) =====
+// ===== ЧАТ И КОМНАТЫ =====
 type IncomingMessage struct { Text string `json:"text"` }
 type OutgoingMessage struct {
-	Type     string `json:"type"`
+	Type     string `json:"type"` // "chat", "system", "count"
 	Username string `json:"username,omitempty"`
-	Text     string `json:"text"`
-	Time     string `json:"time"`
+	Text     string `json:"text,omitempty"`
+	Time     string `json:"time,omitempty"`
+	Count    int    `json:"count,omitempty"` // Для счетчика зрителей
 }
 
 type Client struct {
@@ -77,10 +78,16 @@ func (h *Room) Run() {
 		case client := <-h.Register:
 			h.mu.Lock()
 			h.Clients[client] = true
+			// Отправляем историю
 			for _, msg := range h.History { client.Send <- msg }
+			
 			joinMsg := OutgoingMessage{Type: "system", Text: client.Username + " присоединился к чату", Time: time.Now().Format("15:04")}
 			h.addToHistory(joinMsg)
 			for c := range h.Clients { c.Send <- joinMsg }
+
+			// Отправляем обновленный счетчик зрителей
+			countMsg := OutgoingMessage{Type: "count", Count: len(h.Clients)}
+			for c := range h.Clients { c.Send <- countMsg }
 			h.mu.Unlock()
 
 		case client := <-h.Unregister:
@@ -91,6 +98,10 @@ func (h *Room) Run() {
 				leaveMsg := OutgoingMessage{Type: "system", Text: client.Username + " покинул чат", Time: time.Now().Format("15:04")}
 				h.addToHistory(leaveMsg)
 				for c := range h.Clients { c.Send <- leaveMsg }
+				
+				// Отправляем обновленный счетчик зрителей
+				countMsg := OutgoingMessage{Type: "count", Count: len(h.Clients)}
+				for c := range h.Clients { c.Send <- countMsg }
 			}
 			h.mu.Unlock()
 
@@ -156,7 +167,7 @@ func (c *Client) writePump(room *Room) {
 	}
 }
 
-// ===== СТРИМ И ТРАНСЛЯЦИЯ ЭКРАНА =====
+// ===== СТРИМЫ И ТРАНСЛЯЦИЯ =====
 var (
 	hlsDir         = "./hls"
 	ffmpegCmds     = make(map[string]*exec.Cmd)
@@ -177,8 +188,9 @@ func startFFmpeg(room string) {
 		"-c:a", "aac", "-f", "hls", "-hls_time", "2", "-hls_list_size", "5", "-hls_flags", "delete_segments",
 		filepath.Join(roomDir, "stream.m3u8"),
 	}
-	cmd := exec.Command("C:\\ffmpeg\\bin\\ffmpeg.exe", args...)
-	if err := cmd.Start(); err != nil { return }
+	// Используем полный путь для Windows (если PATH не сработал)
+	cmd := exec.Command("ffmpeg", args...)
+	if err := cmd.Start(); err != nil { log.Println("FFmpeg error:", err); return }
 	ffmpegCmds[room] = cmd
 	go func() { cmd.Wait(); ffmpegMu.Lock(); delete(ffmpegCmds, room); ffmpegMu.Unlock() }()
 }
@@ -207,13 +219,13 @@ func stopTestStream(room string) {
 	if cmd, ok := ffmpegCmds[room]; ok && cmd.Process != nil { cmd.Process.Kill(); cmd.Wait(); delete(ffmpegCmds, room) }
 }
 
-// НОВОЕ: Прием видеопотока экрана через WebSocket
-func handleScreenIngest(w http.ResponseWriter, r *http.Request) {
+// Универсальный прием видео (и экрана, и камеры)
+func handleVideoIngest(w http.ResponseWriter, r *http.Request) {
 	room := r.URL.Query().Get("room")
 	if room == "" { http.Error(w, "Room required", http.StatusBadRequest); return }
 
 	conn, err := upgrader.Upgrade(w, r, nil)
-	if err != nil { log.Println("Screen upgrade error:", err); return }
+	if err != nil { log.Println("Video upgrade error:", err); return }
 	defer conn.Close()
 
 	roomDir := filepath.Join(hlsDir, room)
@@ -223,7 +235,7 @@ func handleScreenIngest(w http.ResponseWriter, r *http.Request) {
 	for _, f := range files { os.Remove(f) }
 
 	cmd := exec.Command("ffmpeg",
-		"-i", "pipe:0",
+		"-i", "pipe:0", 
 		"-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
 		"-c:a", "aac", "-f", "hls", "-hls_time", "2", "-hls_list_size", "5", "-hls_flags", "delete_segments",
 		filepath.Join(roomDir, "stream.m3u8"),
@@ -233,36 +245,32 @@ func handleScreenIngest(w http.ResponseWriter, r *http.Request) {
 	if err != nil { log.Println("StdinPipe error:", err); return }
 	if err := cmd.Start(); err != nil { log.Println("FFmpeg start error:", err); return }
 	
-	log.Printf("Трансляция экрана начата для комнаты: %s", room)
+	// Добавляем комнату в список активных стримов
+	ffmpegMu.Lock()
+	ffmpegCmds[room] = cmd
+	ffmpegMu.Unlock()
 
 	defer func() {
 		stdin.Close()
 		cmd.Process.Kill()
 		cmd.Wait()
-		log.Printf("Трансляция экрана остановлена для комнаты: %s", room)
+		ffmpegMu.Lock()
+		delete(ffmpegCmds, room)
+		ffmpegMu.Unlock()
 	}()
 
 	for {
 		_, message, err := conn.ReadMessage()
-		if err != nil { 
-            log.Println("WebSocket read error (screen):", err)
-            break 
-        }
-		if _, err := stdin.Write(message); err != nil { 
-            log.Println("FFmpeg stdin write error:", err)
-            break 
-        }
+		if err != nil { break }
+		if _, err := stdin.Write(message); err != nil { break }
 	}
 }
 
 func handleGetStreams(w http.ResponseWriter, r *http.Request) {
 	ffmpegMu.Lock()
 	defer ffmpegMu.Unlock()
-	
-	// Инициализируем пустым слайсом, чтобы в JSON уходило [], а не null
 	active := make([]string, 0) 
 	for room := range ffmpegCmds { active = append(active, room) }
-	
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	json.NewEncoder(w).Encode(active)
@@ -308,10 +316,11 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", handleConnections)
-	mux.HandleFunc("/ws-screen", handleScreenIngest) // <-- Новый маршрут
+	mux.HandleFunc("/ws-video", handleVideoIngest) // Универсальный эндпоинт для камеры/экрана
 	mux.HandleFunc("/api/streams", handleGetStreams)
 	mux.HandleFunc("/api/stream/start", handleStartStream)
 	mux.HandleFunc("/api/stream/stop", handleStopStream)
+	
 	fs := http.FileServer(http.Dir(hlsDir))
 	mux.Handle("/hls/", http.StripPrefix("/hls/", fs))
 
