@@ -21,10 +21,13 @@ function App() {
   const [newRoomName, setNewRoomName] = useState("")
   const [hasCamera, setHasCamera] = useState<boolean | null>(null)
   const [isLive, setIsLive] = useState(false)
-  
-  // Ссылка на WebSocket для трансляции экрана
-  const screenWs = useRef<WebSocket | null>(null)
+  const [viewerCount, setViewerCount] = useState(0) // Счетчик зрителей
+
+  const videoWs = useRef<WebSocket | null>(null)
   const mediaRecorder = useRef<MediaRecorder | null>(null)
+
+  // Определяем, мобильное ли устройство
+  const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)
 
   useEffect(() => {
     if (!token) { setUser(null); return }
@@ -32,6 +35,9 @@ function App() {
   }, [token])
 
   useEffect(() => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setHasCamera(false); return;
+    }
     navigator.mediaDevices.getUserMedia({ video: true })
       .then((stream) => { setHasCamera(true); stream.getTracks().forEach(t => t.stop()); })
       .catch(() => setHasCamera(false));
@@ -41,7 +47,7 @@ function App() {
     if (token && user && !currentRoom) {
       const fetchRooms = () => getStreams().then(setRooms).catch(console.error);
       fetchRooms();
-      const interval = setInterval(fetchRooms, 5000);
+      const interval = setInterval(fetchRooms, 3000);
       return () => clearInterval(interval);
     }
   }, [token, user, currentRoom]);
@@ -61,67 +67,58 @@ function App() {
     localStorage.removeItem("token"); setToken(null); setUser(null); setPassword(""); setCurrentRoom(null)
   }
 
-  // --- Обычный тестовый стрим ---
   const handleStartStream = async () => {
     if (!currentRoom) return;
     try { await startTestStream(currentRoom); setTimeout(() => setIsLive(true), 2000) } catch (e) { setError("Ошибка") }
   }
 
-  // --- НОВОЕ: Трансляция экрана ---
-  const startScreenShare = async () => {
-    
+  // Запуск трансляции (камера или экран)
+  const startVideoBroadcast = async (source: 'camera' | 'screen') => {
     if (!currentRoom) return;
     try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-        alert("Ваш браузер не поддерживает трансляцию экрана.");
-        return;
+      let stream: MediaStream;
+      
+      if (source === 'screen') {
+        if (!navigator.mediaDevices.getDisplayMedia) {
+          alert("Ваш браузер не поддерживает трансляцию экрана."); return;
+        }
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      } else {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
       }
-
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
       
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      // Добавили encodeURIComponent для безопасности
-      screenWs.current = new WebSocket(`${protocol}//${window.location.host}/go/ws-screen?room=${encodeURIComponent(currentRoom)}`);
+      videoWs.current = new WebSocket(`${protocol}//${window.location.host}/go/ws-video?room=${encodeURIComponent(currentRoom)}`);
       
-      screenWs.current.onopen = () => {
-        setIsLive(true); // Показываем плеер
-        // Настраиваем запись экрана в формат WebM
+      videoWs.current.onopen = () => {
+        setIsLive(true);
         const options = { mimeType: 'video/webm; codecs=vp8,opus' };
         const recorder = new MediaRecorder(stream, options);
         mediaRecorder.current = recorder;
 
         recorder.ondataavailable = (e) => {
-          if (e.data.size > 0 && screenWs.current?.readyState === WebSocket.OPEN) {
-            screenWs.current.send(e.data); // Отправляем кусочки видео на Go
+          if (e.data.size > 0 && videoWs.current?.readyState === WebSocket.OPEN) {
+            videoWs.current.send(e.data);
           }
         };
         
-        recorder.start(1000); // Отправляем куски каждую секунду
+        recorder.start(1000);
 
-        // Если пользователь нажал "Остановить трансляцию" в браузере
+        // Если пользователь нажал "Остановить" в системном окне
         stream.getVideoTracks()[0].onended = () => {
           handleStopStream();
         };
       };
     } catch (err) {
-      console.error("Ошибка трансляции экрана:", err);
-      alert("Не удалось начать трансляцию экрана.");
+      console.error("Ошибка запуска:", err);
+      alert("Не удалось начать трансляцию.");
     }
   }
 
   const handleStopStream = async () => {
     if (!currentRoom) return;
-    
-    // Останавливаем трансляцию экрана, если она идет
-    if (mediaRecorder.current && mediaRecorder.current.state !== 'inactive') {
-      mediaRecorder.current.stop();
-    }
-    if (screenWs.current) {
-      screenWs.current.close();
-      screenWs.current = null;
-    }
-    
-    // Останавливаем тестовый стрим
+    if (mediaRecorder.current && mediaRecorder.current.state !== 'inactive') mediaRecorder.current.stop();
+    if (videoWs.current) { videoWs.current.close(); videoWs.current = null; }
     await stopTestStream(currentRoom);
     setIsLive(false);
   }
@@ -173,10 +170,12 @@ function App() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {!isLive ? (
               <>
-                <button onClick={handleStartStream} style={{ background: '#22c55e', color: '#fff' }}>🟢 Начать тестовый стрим</button>
-                {/* КНОПКА ТРАНСЛЯЦИИ ЭКРАНА (показываем, если нет камеры, или просто всегда) */}
-                {hasCamera === false && (
-                  <button onClick={startScreenShare} style={{ background: '#3b82f6', color: '#fff' }}>🖥️ Транслировать экран</button>
+                <button onClick={handleStartStream} style={{ background: '#22c55e', color: '#fff' }}>🟢 Тестовый стрим</button>
+                {/* Если телефон — предлагаем камеру, если ПК — экран */}
+                {isMobile ? (
+                   <button onClick={() => startVideoBroadcast('camera')} style={{ background: '#3b82f6', color: '#fff' }}>📷 Транслировать камеру</button>
+                ) : (
+                   <button onClick={() => startVideoBroadcast('screen')} style={{ background: '#3b82f6', color: '#fff' }}>🖥️ Транслировать экран</button>
                 )}
               </>
             ) : (
@@ -185,7 +184,8 @@ function App() {
           </div>
         </div>
         
-        <Chat token={token} room={currentRoom} />
+        {/* Передаем счетчик зрителей в чат */}
+        <Chat token={token} room={currentRoom} onCountUpdate={setViewerCount} />
       </div>
       
       <div className="main-content">
