@@ -32,7 +32,10 @@ export const me = () => api.get<User>("/me").then((r) => r.data);
 
 // --- Управление стримами ---
 export const getStreams = () => 
-    fetch('/go/api/streams').then(r => r.json());
+    fetch('/go/api/streams')
+        .then(r => r.ok ? r.json() : [])
+        .then(data => Array.isArray(data) ? data : [])
+        .catch(() => []);
 
 export const startTestStream = (room: string) =>
     fetch(`/go/api/stream/start?room=${encodeURIComponent(room)}`, { method: "POST" }).then(r => r.json());

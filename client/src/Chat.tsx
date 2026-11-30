@@ -13,8 +13,14 @@ export const Chat = ({ token, room }: { token: string, room: string }) => {
     ws.current = new WebSocket(`${protocol}//${window.location.host}/go/ws?room=${encodeURIComponent(room)}&token=${token}`);
 
     ws.current.onmessage = (event) => {
-      const msg = JSON.parse(event.data);
-      setMessages((prev) => [...prev, msg]);
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg && msg.text) {
+          setMessages((prev) => [...prev, msg]);
+        }
+      } catch (e) {
+        console.warn("Ошибка парсинга WebSocket:", event.data);
+      }
     };
 
     return () => ws.current?.close();

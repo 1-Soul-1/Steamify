@@ -45,7 +45,6 @@ button:hover {
   background: var(--accent-hover);
 }
 
-/* Второстепенная кнопка (переключение режима или выход) */
 button[type="button"],
 .secondary {
   background: transparent;
@@ -58,7 +57,6 @@ button[type="button"]:hover,
   background: var(--border);
 }
 
-/* Блок вывода ошибки */
 .error {
   background: var(--error-bg);
   color: var(--error-text);
@@ -68,12 +66,18 @@ button[type="button"]:hover,
   text-align: center;
 }
 
-/* Убираем прокрутку у всей страницы */
-body, html, #root {
+/* --- ИСПРАВЛЕНИЕ ДЛЯ ЭКРАНА ВХОДА И ЛОББИ --- */
+body, html {
   margin: 0;
   padding: 0;
   height: 100%;
-  overflow: hidden; 
+  background: var(--bg);
+}
+
+#root {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
 }
 
 /* --- Сетка для стрима и чата --- */
@@ -85,6 +89,7 @@ body, html, #root {
   padding: 20px;
   box-sizing: border-box;
   background: var(--bg);
+  overflow: hidden; /* Прячем скролл только внутри комнаты стрима */
 }
 
 .sidebar {
@@ -94,8 +99,8 @@ body, html, #root {
   width: 340px;
   flex-shrink: 0;
   height: 100%;
-  overflow-y: auto; /* Если экран слишком низкий, появится скролл только у левой колонки */
-  padding-right: 5px; /* Место под скроллбар */
+  overflow-y: auto;
+  padding-right: 5px;
 }
 
 .main-content {
@@ -108,6 +113,47 @@ body, html, #root {
   border-radius: 12px;
   border: 1px solid var(--border);
   overflow: hidden;
+}
+
+/* --- Стили для контейнера чата --- */
+.chat-box {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 300px;
+  width: 100%;
+  background: var(--card-bg);
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+/* Адаптив для ноутбуков и планшетов */
+@media (max-width: 1024px) {
+  .app-layout {
+    flex-direction: column-reverse; 
+    height: auto;
+    min-height: 100vh;
+    padding: 16px;
+    overflow: visible;
+  }
+  .sidebar {
+    width: 100%;
+    height: auto;
+    overflow-y: visible;
+    flex: none;
+  }
+  .main-content {
+    width: 100%;
+    aspect-ratio: 16/9;
+    height: auto;
+    flex: none;
+  }
+  .chat-box {
+    max-height: 450px;
+    flex: none;
+  }
 }
 
 /* Адаптив для ноутбуков и планшетов */

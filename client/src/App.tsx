@@ -69,18 +69,18 @@ function App() {
 
   // --- НОВОЕ: Трансляция экрана ---
   const startScreenShare = async () => {
+    
     if (!currentRoom) return;
     try {
-      if (!navigator.mediaDevices.getDisplayMedia) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
         alert("Ваш браузер не поддерживает трансляцию экрана.");
         return;
       }
 
-      // Запрашиваем доступ к экрану
       const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
       
-      // Подключаемся к Go-серверу
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      // Добавили encodeURIComponent для безопасности
       screenWs.current = new WebSocket(`${protocol}//${window.location.host}/go/ws-screen?room=${encodeURIComponent(currentRoom)}`);
       
       screenWs.current.onopen = () => {
