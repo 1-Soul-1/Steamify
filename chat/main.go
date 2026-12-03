@@ -25,11 +25,11 @@ var jwtSecret []byte
 // ===== ЧАТ И КОМНАТЫ =====
 type IncomingMessage struct { Text string `json:"text"` }
 type OutgoingMessage struct {
-	Type     string `json:"type"` // "chat", "system", "count"
+	Type     string `json:"type"` 
 	Username string `json:"username,omitempty"`
 	Text     string `json:"text,omitempty"`
 	Time     string `json:"time,omitempty"`
-	Count    int    `json:"count,omitempty"` // Для счетчика зрителей
+	Count    int    `json:"count,omitempty"`
 }
 
 type Client struct {
@@ -78,14 +78,10 @@ func (h *Room) Run() {
 		case client := <-h.Register:
 			h.mu.Lock()
 			h.Clients[client] = true
-			// Отправляем историю
 			for _, msg := range h.History { client.Send <- msg }
-			
 			joinMsg := OutgoingMessage{Type: "system", Text: client.Username + " присоединился к чату", Time: time.Now().Format("15:04")}
 			h.addToHistory(joinMsg)
 			for c := range h.Clients { c.Send <- joinMsg }
-
-			// Отправляем обновленный счетчик зрителей
 			countMsg := OutgoingMessage{Type: "count", Count: len(h.Clients)}
 			for c := range h.Clients { c.Send <- countMsg }
 			h.mu.Unlock()
@@ -98,8 +94,6 @@ func (h *Room) Run() {
 				leaveMsg := OutgoingMessage{Type: "system", Text: client.Username + " покинул чат", Time: time.Now().Format("15:04")}
 				h.addToHistory(leaveMsg)
 				for c := range h.Clients { c.Send <- leaveMsg }
-				
-				// Отправляем обновленный счетчик зрителей
 				countMsg := OutgoingMessage{Type: "count", Count: len(h.Clients)}
 				for c := range h.Clients { c.Send <- countMsg }
 			}
@@ -175,6 +169,15 @@ var (
 	ffmpegMu       sync.Mutex
 )
 
+// Вспомогательная функция для получения абсолютного пути к ffmpeg.exe
+func getFFmpegCmd(args ...string) *exec.Cmd {
+	// Получаем текущую рабочую директорию (папку chat)
+	wd, _ := os.Getwd()
+	// Склеиваем путь: C:\...\chat\ffmpeg.exe
+	ffmpegPath := filepath.Join(wd, "ffmpeg.exe")
+	return exec.Command(ffmpegPath, args...)
+}
+
 func startFFmpeg(room string) {
 	ffmpegMu.Lock()
 	defer ffmpegMu.Unlock()
@@ -188,8 +191,7 @@ func startFFmpeg(room string) {
 		"-c:a", "aac", "-f", "hls", "-hls_time", "2", "-hls_list_size", "5", "-hls_flags", "delete_segments",
 		filepath.Join(roomDir, "stream.m3u8"),
 	}
-	// Используем полный путь для Windows (если PATH не сработал)
-	cmd := exec.Command("ffmpeg", args...)
+	cmd := getFFmpegCmd(args...)
 	if err := cmd.Start(); err != nil { log.Println("FFmpeg error:", err); return }
 	ffmpegCmds[room] = cmd
 	go func() { cmd.Wait(); ffmpegMu.Lock(); delete(ffmpegCmds, room); ffmpegMu.Unlock() }()
@@ -206,7 +208,7 @@ func startTestStream(room string) error {
 		"-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
 		"-c:a", "aac", "-f", "flv", "rtmp://127.0.0.1:1935/live/" + room,
 	}
-	cmd := exec.Command("ffmpeg", args...)
+	cmd := getFFmpegCmd(args...)
 	if err := cmd.Start(); err != nil { return err }
 	testStreamCmds[room] = cmd
 	return nil
@@ -219,7 +221,6 @@ func stopTestStream(room string) {
 	if cmd, ok := ffmpegCmds[room]; ok && cmd.Process != nil { cmd.Process.Kill(); cmd.Wait(); delete(ffmpegCmds, room) }
 }
 
-// Универсальный прием видео (и экрана, и камеры)
 func handleVideoIngest(w http.ResponseWriter, r *http.Request) {
 	room := r.URL.Query().Get("room")
 	if room == "" { http.Error(w, "Room required", http.StatusBadRequest); return }
@@ -234,18 +235,18 @@ func handleVideoIngest(w http.ResponseWriter, r *http.Request) {
 	files, _ := filepath.Glob(filepath.Join(roomDir, "*"))
 	for _, f := range files { os.Remove(f) }
 
-	cmd := exec.Command("ffmpeg",
-		"-i", "pipe:0", 
+	args := []string{
+		"-i", "pipe:0",
 		"-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
 		"-c:a", "aac", "-f", "hls", "-hls_time", "2", "-hls_list_size", "5", "-hls_flags", "delete_segments",
 		filepath.Join(roomDir, "stream.m3u8"),
-	)
+	}
+	cmd := getFFmpegCmd(args...)
 	
 	stdin, err := cmd.StdinPipe()
 	if err != nil { log.Println("StdinPipe error:", err); return }
 	if err := cmd.Start(); err != nil { log.Println("FFmpeg start error:", err); return }
 	
-	// Добавляем комнату в список активных стримов
 	ffmpegMu.Lock()
 	ffmpegCmds[room] = cmd
 	ffmpegMu.Unlock()
@@ -299,7 +300,7 @@ func (h *rtmpHandler) OnPublish(ctx *rtmp.StreamContext, timestamp uint32, cmd *
 }
 
 func startRTMP() {
-	listener, err := net.Listen("tcp", ":1935")
+	listener, err := net.Listen("tcp", "127.0.0.1:1935")
 	if err != nil { log.Fatal(err) }
 	srv := rtmp.NewServer(&rtmp.ServerConfig{
 		OnConnect: func(conn net.Conn) (io.ReadWriteCloser, *rtmp.ConnConfig) { return conn, &rtmp.ConnConfig{Handler: &rtmpHandler{}} },
@@ -316,7 +317,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", handleConnections)
-	mux.HandleFunc("/ws-video", handleVideoIngest) // Универсальный эндпоинт для камеры/экрана
+	mux.HandleFunc("/ws-video", handleVideoIngest)
 	mux.HandleFunc("/api/streams", handleGetStreams)
 	mux.HandleFunc("/api/stream/start", handleStartStream)
 	mux.HandleFunc("/api/stream/stop", handleStopStream)
