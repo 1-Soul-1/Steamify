@@ -21,6 +21,7 @@ function App() {
   const [newRoomName, setNewRoomName] = useState("")
   const [hasCamera, setHasCamera] = useState<boolean | null>(null)
   const [isLive, setIsLive] = useState(false)
+  const [isBroadcaster, setIsBroadcaster] = useState(false)
   const [viewerCount, setViewerCount] = useState(0) // Счетчик зрителей
 
   const videoWs = useRef<WebSocket | null>(null)
@@ -82,7 +83,11 @@ function App() {
         if (!navigator.mediaDevices.getDisplayMedia) {
           alert("Ваш браузер не поддерживает трансляцию экрана."); return;
         }
-        stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: {max: 30 }},
+          audio: true,
+          selfBrowserSurface: "exclude"
+        } as DisplayMediaStreamOptions);
       } else {
         stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
       }
@@ -92,6 +97,7 @@ function App() {
       
       videoWs.current.onopen = () => {
         setIsLive(true);
+        setIsBroadcaster(true);
         const options = { mimeType: 'video/webm; codecs=vp8,opus' };
         const recorder = new MediaRecorder(stream, options);
         mediaRecorder.current = recorder;
@@ -102,7 +108,7 @@ function App() {
           }
         };
         
-        recorder.start(1000);
+        recorder.start(250);
 
         // Если пользователь нажал "Остановить" в системном окне
         stream.getVideoTracks()[0].onended = () => {
@@ -121,6 +127,7 @@ function App() {
     if (videoWs.current) { videoWs.current.close(); videoWs.current = null; }
     await stopTestStream(currentRoom);
     setIsLive(false);
+    setIsBroadcaster(false);
   }
 
   if (token && !user) return <div>Проверяем токен...</div>
@@ -158,8 +165,9 @@ function App() {
     <div className="app-layout">
       <div className="sidebar">
         <div className="card" style={{ textAlign: 'center', padding: '20px' }}>
-          <button onClick={() => { setCurrentRoom(null); setIsLive(false); handleStopStream(); }} className="secondary" style={{ marginBottom: '15px' }}>← Назад в лобби</button>
+          <button onClick={() => { setCurrentRoom(null); setIsLive(false); setIsBroadcaster(false); handleStopStream(); }} className="secondary" style={{ marginBottom: '15px' }}>← Назад в лобби</button>
           <h2>Комната: {currentRoom}</h2>
+          <p style={{ fontSize: '14px', color: 'var(--accent)', margin: '5px 0 15px 0' }}>Зрителей онлайн: {viewerCount}</p>
           
           {hasCamera === false && (
             <div className="error" style={{ marginBottom: '15px', background: 'var(--border)', color: 'var(--text-h)', fontSize: '13px' }}>
@@ -189,7 +197,15 @@ function App() {
       </div>
       
       <div className="main-content">
-        <Stream room={currentRoom} isLive={isLive} />
+        {isBroadcaster ? (
+          <div style={{ color: 'var(--text)', textAlign: 'center', padding: '20px' }}>
+            <span style={{ fontSize: '48px', display: 'block', marginBottom: '10px' }}>📡</span>
+            <h3>Вы ведете трансляцию</h3>
+            <p style={{ fontSize: '14px', opacity: 0.8 }}>Предпросмотр скрыт, чтобы экран не дублировался</p>
+          </div>
+        ) : (
+          <Stream room={currentRoom} isLive={isLive} />
+        )}
       </div>
     </div>
   )

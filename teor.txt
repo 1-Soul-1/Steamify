@@ -15,13 +15,12 @@ python -c "from pathlib import Path; import secrets; Path('.env').write_text(f'J
 
 npm create vite@latest
 
-npm i
 cd client -> npm install axios
 
 ЗАПУСК:
 cd backend --> python main.py runserver
 cd chat --> go run main.go
-cd client --> npm run dev
+cd client --> npm install --> npm run dev
 
 
 
