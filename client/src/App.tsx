@@ -22,6 +22,7 @@ function App() {
   const [hasCamera, setHasCamera] = useState<boolean | null>(null)
   const [isLive, setIsLive] = useState(false)
   const [isBroadcaster, setIsBroadcaster] = useState(false)
+  const [isHost, setIsHost] = useState(false)
   const [viewerCount, setViewerCount] = useState(0) // Счетчик зрителей
 
   const videoWs = useRef<WebSocket | null>(null)
@@ -64,7 +65,7 @@ function App() {
   }
 
   const log_out = () => {
-    if (isLive) handleStopStream()
+    if (isHost && isLive) handleStopStream()
     localStorage.removeItem("token"); setToken(null); setUser(null); setPassword(""); setCurrentRoom(null)
   }
 
@@ -122,7 +123,7 @@ function App() {
   }
 
   const handleStopStream = async () => {
-    if (!currentRoom) return;
+    if (!currentRoom || !isHost) return;
     if (mediaRecorder.current && mediaRecorder.current.state !== 'inactive') mediaRecorder.current.stop();
     if (videoWs.current) { videoWs.current.close(); videoWs.current = null; }
     await stopTestStream(currentRoom);
@@ -141,7 +142,7 @@ function App() {
       <div className="card" style={{ width: '100%', maxWidth: '400px' }}>
         <h3>Создать трансляцию</h3>
         <input type="text" value={newRoomName} onChange={e => setNewRoomName(e.target.value)} placeholder="Название комнаты..." />
-        <button onClick={() => { if(newRoomName.trim()) setCurrentRoom(newRoomName.trim()) }}>Создать</button>
+        <button onClick={() => { if(newRoomName.trim()) setCurrentRoom(newRoomName.trim()); setIsHost(true); }}>Создать</button>
       </div>
 
       <div className="card" style={{ width: '100%', maxWidth: '400px' }}>
@@ -151,7 +152,7 @@ function App() {
             {rooms.map(r => (
               <li key={r} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg)', padding: '10px', borderRadius: '8px', border: '1px solid var(--border)' }}>
                 <span>{r}</span>
-                <button onClick={() => { setCurrentRoom(r); setIsLive(true); }} style={{ width: 'auto', padding: '5px 15px', background: 'var(--accent)' }}>Смотреть</button>
+                <button onClick={() => { setCurrentRoom(r); setIsLive(true); setIsHost(false); }} style={{ width: 'auto', padding: '5px 15px', background: 'var(--accent)' }}>Смотреть</button>
               </li>
             ))}
           </ul>
@@ -165,7 +166,7 @@ function App() {
     <div className="app-layout">
       <div className="sidebar">
         <div className="card" style={{ textAlign: 'center', padding: '20px' }}>
-          <button onClick={() => { setCurrentRoom(null); setIsLive(false); setIsBroadcaster(false); handleStopStream(); }} className="secondary" style={{ marginBottom: '15px' }}>← Назад в лобби</button>
+          <button onClick={() => { setCurrentRoom(null); setIsLive(false); setIsBroadcaster(false); setIsHost(false); handleStopStream(); }} className="secondary" style={{ marginBottom: '15px' }}>← Назад в лобби</button>
           <h2>Комната: {currentRoom}</h2>
           <p style={{ fontSize: '14px', color: 'var(--accent)', margin: '5px 0 15px 0' }}>Зрителей онлайн: {viewerCount}</p>
           
@@ -176,18 +177,19 @@ function App() {
           )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {!isLive ? (
+            {isHost ? (
+              !isLive ? (
               <>
-                <button onClick={handleStartStream} style={{ background: '#22c55e', color: '#fff' }}>🟢 Тестовый стрим</button>
-                {/* Если телефон — предлагаем камеру, если ПК — экран */}
-                {isMobile ? (
-                   <button onClick={() => startVideoBroadcast('camera')} style={{ background: '#3b82f6', color: '#fff' }}>📷 Транслировать камеру</button>
+              <button onClick={handleStartStream}>Тестовый стрим</button>
+              <button onClick={() => startVideoBroadcast(isMobile ? 'camera' : 'screen')}>
+                {isMobile ? 'Транслировать камеру' : 'Транслировать экран'}
+                </button>
+                </>
                 ) : (
-                   <button onClick={() => startVideoBroadcast('screen')} style={{ background: '#3b82f6', color: '#fff' }}>🖥️ Транслировать экран</button>
-                )}
-              </>
+                <button onClick={handleStopStream}>Закончить стрим</button>
+              )
             ) : (
-              <button onClick={handleStopStream} style={{ background: '#ef4444', color: '#fff' }}>🔴 Закончить стрим</button>
+            <div>Вы смотрите трансляцию</div>
             )}
           </div>
         </div>
